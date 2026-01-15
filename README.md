@@ -1,82 +1,262 @@
-# puppymisc
+# puppyproxy
 
-[On npm @ https://www.npmjs.com/package/puppymisc](https://www.npmjs.com/package/puppymisc)
+[On npm @ https://www.npmjs.com/package/puppyproxy](https://www.npmjs.com/package/puppyproxy)
 
-[And GitHub @ https://github.com/onlypuppy7/puppymisc](https://github.com/onlypuppy7/puppymisc)
+[And GitHub @ https://github.com/onlypuppy7/puppyproxy](https://github.com/onlypuppy7/puppyproxy)
 
-Various misc functions, ported to npm. Another useless file taken out of my projects!
+Robust and reliable free proxy scraper and request wrapper, ported to npm. Another useless file taken out of my projects!
 
 ## Install
-`npm install puppymisc`
+`npm install puppyproxy`
 
 ## Usage
 ```js
-import { getTimestamp, getLastSavedTimestamp, waitUntil, wait, stripAnsi, divideString, ensureDirExists } from '../index.js';
+import PuppyProxy from 'puppyproxy';
+import log from 'puppylog'; //another one of my packages
+import { wait } from 'puppymisc';
+import { originals } from '../constants.js';
 
-// timestamps
+const ipUrl = 'http://ifconfig.me/ip';
+const wsUrl = 'wss://ws.postman-echo.com/raw';
 
-// formatted human readable timestamp
-const ts = getTimestamp();
-console.log(ts);
-// [13-01-26 02:14:08.123]
+const config = {
+    storeDir: './store',
+    ipvanish: {
+        // use: true,
+        // creds: { username: 'abc', password: '123' },
+    },
+    scraper: {
+        use: true,
+        timeBetweenScrapes: 45 * 60e3,
+        maxProxiesToCheck: 5000, // the higher this is, the longer it takes, but the more proxies you get
+        limitProxies: 500000,
+        timeoutPerProxy: 5,
+        timeoutMax: 5,
+        verbose: true, // for logging purposes
+        logStatus: true, // shows a convenient summary every so often
+        proxyTypes: ['socks4', 'socks5'], //['socks4', 'socks5', 'http', 'https']
 
-// filesystem safe timestamp, good for filenames
-const fileTs = getTimestamp(true);
-console.log(fileTs);
-// 26-01-13_02-14-08-123
+        timeoutFetch: 10000, // ms
+        timeoutWs: 7000,
+        maxRetries: 10,
+    },
+    LOG: { connect: true, error: true } // for logging purposes
+};
 
-// checking when a file was last modified
+const pp = new PuppyProxy(config);
 
-const lastSaved = getLastSavedTimestamp('./config.json');
+log.highlight("TESTING: runCollector");
 
-if (lastSaved === 0) {
-    console.log('file does not exist yet');
-} else {
-    console.log('last modified at ms:', lastSaved);
+await pp.init(); //true force run the collector
+
+log.highlight("TESTING: RequestClient");
+
+log.bold("----- pp.request.fetch")
+
+//fetch with inbuilt resilient retrying in case of error. uses a new proxy from the pool each time
+const resRequestFetch = await pp.request.fetch(ipUrl);
+log.success("res from request fetch", await resRequestFetch.text());
+
+log.bold("----- pp.request.fetchBasic")
+
+//more basic fetch that just forwards to you the req object with a proxy agent set
+try {
+    const resFetchBasic = await (pp.request.fetchBasic(ipUrl));
+    if (resFetchBasic?.ok) {
+        log.success("res from basic fetch", await resFetchBasic.text());
+    } else {
+        //this may fail because free proxies are unreliable, and it only tries once
+        log.error("basic fetch failed", resFetchBasic.status);
+    }
+} catch (error) {
+    log.error("basic fetch error, which is sort of expected. create your own catching logic.", error.message);
 }
 
-// waiting for a condition to become true
+log.bold("----- pp.request.ws")
 
-let ready = false;
+//ws with inbuilt resilient retrying in case of error. uses a new proxy from the pool each time
+const testWs = async (wsHandler) => {
+    return new Promise(async (resolve, reject) => {
+        await wsHandler(
+            wsUrl,
+            {
+                // preferredAgent: 'none' // 'ipvanish', 'scraper', or 'none'
+            },
+            // open
+            (ws) => {
+                const testMessage = 'echo, test message';
+                log.success(`Connected to echo server, sending test message ${testMessage}`);
+                ws.send(JSON.stringify(testMessage));
+            },
+            // message
+            (ws, event) => {
+                try {
+                    const data = JSON.parse(event.data);
+                    log.success('Received JSON:', data);
+                } catch {
+                    log.success('Received text:', event.data);
+                }
 
-// simulate async state change
-setTimeout(() => {
-    ready = true;
-}, 500);
-
-await waitUntil(() => ready);
-
-console.log('ready flag is now true');
-
-// waitUntil with timeout protection
+                // close after we get responses
+                ws.close();
+                wait(500).then(resolve);
+            },
+            // close
+            (ws, event) => {
+                log.italic(`WebSocket closed with code: ${event.code}, reason: ${event.reason}`);
+            },
+            // error
+            (ws, error) => {
+                // reject(error);
+            }
+        );
+        resolve();
+    });
+}
 
 try {
-    await waitUntil(
-        () => fs.existsSync('./output.txt'),
-        100,      // check every 100ms
-        3000      // fail after 3 seconds
-    );
-    console.log('file appeared');
-} catch (err) {
-    console.log('file never appeared');
+    await testWs(pp.request.ws.bind(pp.request));
+} catch (error) {
+    log.error("WebSocket connection failed:", error.message);
+};
+
+log.bold("----- pp.request.wsBasic");
+
+const testWsBasic = async (wsBasicHandler) => {
+    try {
+        await new Promise(async (resolve, reject) => {
+            const ws = wsBasicHandler(wsUrl, {});
+
+            ws.onopen = (event) => {
+                const testMessage = 'echo, test message via wsBasic';
+                log.success(`Connected to echo server via wsBasic, sending test message ${testMessage}`);
+                ws.send(JSON.stringify(testMessage));
+            };
+
+            ws.onmessage = (event) => {
+                try {
+                    const data = JSON.parse(event.data);
+                    log.success('wsBasic Received JSON:', data);
+                } catch {
+                    log.success('wsBasic Received text:', event.data);
+                }
+
+                ws.close();
+                wait(500).then(resolve);
+            };
+
+            ws.onclose = (event) => {
+                log.italic(`wsBasic WebSocket closed with code: ${event.code}, reason: ${event.reason}`);
+            };
+
+            ws.onerror = (error) => {
+                log.error("wsBasic WebSocket error, which is sort of expected. create your own catching logic.", error.message);
+                reject(error);
+            };
+        });
+    } catch (error) {
+        // log.error("proxyRequest wsBasic WebSocket connection failed:", error.message);
+    };
+};
+
+//similar basic method like pp.request.fetchBasic exists for pp.request.wsBasic if you want less resilience and more control.
+
+await testWsBasic(pp.request.wsBasic.bind(pp.request));
+
+log.highlight("TESTING: ProxyRequest");
+
+//proxyRequest is a wrapper that allows you to use a more consistent proxy for multiple requests, with auto-rotation when it fails
+const proxyRequest = pp.createProxyRequest(ipUrl, {
+    autoNewAgent: true, // auto rotate the proxy when a request fails. if this is false if you really need just one proxy you can manage yourself
+});
+
+log.bold("----- proxyRequest.fetch");
+
+//all methods are similar to pp.request but use the same proxy until it fails
+const resProxyRequestFetch = await proxyRequest.fetch(); //url can be passed here, but it already was set in constructor
+log.success("res from proxyRequest fetch", await resProxyRequestFetch.text());
+
+log.bold("----- proxyRequest.fetchBasic");
+
+const testProxyRequestFetchBasic = async () => {
+    try {
+        const resProxyRequestFetchBasic = await (proxyRequest.fetchBasic());
+        if (resProxyRequestFetchBasic?.ok) {
+            log.success("res from proxyRequest basic fetch", await resProxyRequestFetchBasic.text());
+        } else {
+            log.error("proxyRequest basic fetch failed", resProxyRequestFetchBasic.status);
+        }
+    } catch (error) {
+        log.error("proxyRequest basic fetch error, which is sort of expected. create your own catching logic.", error.message);
+    }
+};
+
+await testProxyRequestFetchBasic();
+//try again to see it use the same proxy
+await testProxyRequestFetchBasic();
+
+log.bold("----- proxyRequest.newAgent");
+
+//you can manually rotate the proxy too
+proxyRequest.newAgent();
+
+await testProxyRequestFetchBasic();
+
+log.bold("----- proxyRequest.ws");
+
+try {
+    await testWs(proxyRequest.ws.bind(proxyRequest));
+} catch (error) {
+    log.error("proxyRequest WebSocket connection failed:", error.message);
 }
 
-// simple delay
+log.bold("----- proxyRequest.wsBasic");
 
-console.log('waiting 1 second');
-await wait(1000);
-console.log('done waiting');
+await testWsBasic(proxyRequest.wsBasic.bind(proxyRequest));
 
-// stripping ANSI codes from a string
+log.highlight("TESTING: createGlobalPatch");
 
-const stringWithAnsi = '\x1b[31mThis is red text\x1b[0m';
-console.log(stringWithAnsi); // This is red text (in red)
-const cleanString = stripAnsi(stringWithAnsi);
-console.log(cleanString); // This is red text
+pp.createGlobalPatch();
 
-// dividing a string into chunks
+log.bold("----- global fetch")
 
-const longString = 'abcdefghijklmnopqrstuvwxyz';
-const chunks = divideString(longString, 5);
-console.log(chunks); // [ 'abcde', 'fghij', 'klmno', 'pqrst', 'uvwxy', 'z' ]
+const resGlobalFetch = await fetch(ipUrl);
+log.success("res from global fetch", await resGlobalFetch.text());
+
+//note: i dont think you can override node-fetch. sad!
+
+log.bold("----- global WebSocket")
+
+try {
+    await new Promise((resolve, reject) => {
+        const ws = new WebSocket(wsUrl);
+        ws.onopen = (event) => {
+            const testMessage = 'echo, test message via global WebSocket';
+            log.success(`Connected to echo server via global WebSocket, sending test message ${testMessage}`);
+            ws.send(JSON.stringify(testMessage));
+        };
+
+        ws.onmessage = (event) => {
+            try {
+                const data = JSON.parse(event.data);
+                log.success('global WebSocket Received JSON:', data);
+            } catch {
+                log.success('global WebSocket Received text:', event.data);
+            }
+            ws.close();
+            wait(500).then(resolve);
+        };
+
+        ws.onclose = (event) => {
+            log.italic(`global WebSocket closed with code: ${event.code}, reason: ${event.reason}`);
+        };
+
+        ws.onerror = (error) => {
+            log.error("global WebSocket error, which is sort of expected. create your own catching logic.", error.message);
+            reject(error);
+        };
+    });
+} catch (error) {
+    log.error("global WebSocket connection failed:", error.message);
+}
 ```

@@ -1,0 +1,284 @@
+import log from 'puppylog';
+import id from 'puppyid';
+import { originals } from '../constants.js';
+
+export class ProxyRequest {
+    constructor(requestClient, url, options = {}) {
+        this.client = requestClient;
+        this.url = url;
+        this.options = options;
+        this.newAgent();
+        this.successes = 0;
+    }
+
+    success() { this.successes++; }
+    failure() { if (this.options.autoNewAgent) this.newAgent(); }
+
+    newAgent(url = this.url) {
+        const agent = this.client.proxyManager.getAgent(url, this.options.preferredAgent);
+        this.options.AGENT = agent;
+        this.successes = 0;
+        return agent;
+    }
+
+    async fetchBasic(url = this.url, dataAppend = {}) {
+        let req = this.client.fetchBasic(url, {
+            ...this.options,
+            ...dataAppend,
+        });
+
+        return new Promise((resolve, reject) => {
+            req.then((response) => {
+                if (response.ok) {
+                    this.success();
+                    resolve(response);
+                } else {
+                    this.failure();
+                    reject(new Error(`Failed to fetchBasic ${url} with status ${response.status}`));
+                }
+            }).catch((error) => {
+                this.failure();
+                reject(error);
+            });
+        });
+    };
+
+    async fetch(url = this.url, dataAppend = {}) {
+        const retry = async () => {
+            try {
+                const response = await (this.client.fetchBasic(url, {
+                    ...this.options,
+                    ...dataAppend
+                }));
+                if (response.ok) {
+                    this.success();
+                    return response;
+                } else {
+                    this.failure();
+                    throw new Error(`Failed to fetch ${url} status ${response.status}`);
+                }
+            } catch (error) {
+                this.failure();
+                throw error;
+            }
+        };
+
+        let retries = this.options.maxRetries || this.client.maxRetries;
+        for (let attempt = 0; attempt < retries; attempt++) {
+            try {
+                return await retry();
+            } catch (error) {
+                this.client.config.LOG?.error && log.error(id, `ProxyRequest fetch attempt ${attempt + 1} of ${retries} failed for ${url}: ${error.message}`);
+                if (attempt === retries - 1) {
+                    throw error;
+                }
+            }
+        }
+    }
+
+    wsBasic(url = this.url, dataAppend = this.options) {
+        return this.client.wsBasic(url, dataAppend);
+    }
+
+    ws(url = this.url, dataAppend = this.options, onopen, onmessage, onclose, onerror) {
+        return this.client.ws(url, dataAppend, onopen, onmessage, onclose, onerror);
+    }
+}
+
+export default class RequestClient {
+    constructor(proxyManager, config) {
+        this.proxyManager = proxyManager;
+        this.config = config;
+        this.timeoutWs = config.timeoutWs || 7000;
+        this.timeoutFetch = config.timeoutFetch || 15000;
+        this.maxRetries = config.maxRetries || 15;
+    }
+    
+    fetchBasic (url, options = {}) {
+        let agent = options.AGENT || this.proxyManager.getAgent(url, options.preferredAgent);
+        delete options.preferredAgent;
+
+        if (agent) {
+            Object.assign(options, { agent });
+        };
+
+        return originals.fetch(url, options);
+    }
+
+    async fetch(url, options = {}) {
+        let attempts = 0;
+        const retry = async () => {
+            attempts++;
+            try {
+                let agent = options.AGENT || this.proxyManager.getAgent(url, options.preferredAgent);
+                const fetchOpts = { ...options, agent: agent || undefined };
+                delete fetchOpts.AGENT;
+                delete fetchOpts.preferredAgent;
+
+                const controller = new AbortController();
+                const timeout = setTimeout(() => controller.abort(), this.timeoutFetch);
+                fetchOpts.signal = controller.signal;
+
+                const response = await originals.fetch(url, fetchOpts);
+                clearTimeout(timeout);
+
+                if (response.ok) {
+                    if(this.config.LOG?.response) console.log(id, `got ok response ${url}`);
+                    return response;
+                } else {
+                    if(this.config.LOG?.error) log.warning(id, `Fetch attempt ${attempts} failed ${url} status ${response.status}`);
+                    if (attempts < this.maxRetries) return retry();
+                    throw new Error(`Failed after ${this.maxRetries} attempts`);
+                }
+            } catch (error) {
+                if(this.config.LOG?.error) log.error(id, `Fetch error ${attempts}: ${error.message}`);
+                if (attempts < this.maxRetries) return retry();
+                throw error;
+            }
+        };
+        return retry();
+    }
+    
+    wsBasic (url, options = {}) {
+        let agent = options.AGENT || this.proxyManager.getAgent(url, options.preferredAgent);
+
+        if (agent) {
+            Object.assign(options, { agent });
+        };
+
+        try {
+            const ws = new originals.WebSocket(url, options);
+
+            setTimeout(() => {
+                if (ws.readyState !== originals.WebSocket.OPEN) {
+                    console.log("wsBasic timeout, closing ws for", url);
+                    ws.close();
+                }
+            }, this.timeoutWs);
+
+            return ws;
+        } catch (error) {
+            console.log("error creating ws for", url);
+
+            throw error;
+        };
+    }
+
+    ws(url, options = {}, onopen, onmessage, onclose, onerror) {
+        return new Promise((resolve, reject) => {
+            let attempts = 0;
+            const retry = async () => {
+                attempts++;
+
+                try {
+                    let agent = options.AGENT || this.proxyManager.getAgent(url, options.preferredAgent);
+
+                    let attempt = attempts;
+
+                    if (agent) {
+                        Object.assign(options, { agent });
+                    };
+
+                    const ws = new originals.WebSocket(url, options);
+                    
+                    ws.destroyCompletely = () => {
+                        if (!ws || ws.readyState === undefined) {
+                            this.config.LOG.error && log.warning(id, "WebSocket is not initialized or invalid");
+                            return;
+                        };
+                        if (ws && ws.readyState !== originals.WebSocket.CLOSED && ws.readyState !== originals.WebSocket.CLOSING) {
+                            try {
+                                ws.onclose = null;
+                                ws.onerror = null;
+                                ws.onmessage = null;
+                                ws.onopen = null;
+                                ws.removeAllListeners();
+                                this.config.LOG.minor && log.pink(id, "destroyed websocket", url, attempt);
+                            } catch (error) {
+                                this.config.LOG.error && log.error(id, "Error in destroyCompletely", error);
+                            };
+                        };
+                    };
+
+                    let opened = false;
+                    let errored = false;
+                    let message = false;
+
+                    setTimeout(() => {
+                        if (!opened) ws.close();
+                    }, this.timeoutWs);
+
+                    ws.onopen = (event) => {
+                        opened = true;
+                        try {
+                            onopen && onopen(ws, event);
+                        } catch (error) {
+                            this.config.LOG.error && log.error(id, "error in onopen", error);
+                        };
+                        resolve(ws);
+                        return;
+                    };
+
+                    ws.onerror = (error) => {
+                        opened = true; errored = true;
+
+                        ws.destroyCompletely();
+
+                        try {
+                            onerror && onerror(ws, error);
+                        } catch (error) {
+                            this.config.LOG.error && log.error(id, "error in onerror", error);
+                        };
+
+                        if (attempts >= this.maxRetries) {
+                            this.config.LOG.error && log.error(id, `Failed to connect to ${url} after ${this.maxRetries} attempts`);
+                        } else {
+                            this.config.LOG.error && log.warning(id, `Retrying connect to ${url} (${attempts}/${this.maxRetries})`);
+                            retry();
+                        };
+                    };
+
+                    ws.onclose = (event) => {
+                        try {
+                            // console.log(id, "ws closed", url, event.code, event.reason, event.wasClean, "o/e/m", opened, errored, message, (!(opened || message)), (options.requireMessage && !message));
+                            onclose && onclose(ws, event);
+                            if (!errored) {
+                                if (!(opened || message)) {
+                                    ws.destroyCompletely();
+                                    this.config.LOG.error && log.warning(id, `WebSocket closed before opening, erroring: ${url}`);
+                                    retry();
+                                };
+                                if (options.requireMessage && !message) { //options.requireMessage && 
+                                    ws.destroyCompletely();
+                                    this.config.LOG.error && log.warning(id, `WebSocket closed before doing anything: ${url}`);
+                                    retry();
+                                };
+                            };
+                        } catch (error) {
+                            this.config.LOG.error && log.error(id, "error in onclose", error);
+                        };
+                    };
+
+                    ws.onmessage = (event) => {
+                        opened = true; message = true;
+                        try {
+                            onmessage && onmessage(ws, event);
+                        } catch (error) {
+                            this.config.LOG.error && log.error(id, "error in onmessage", error);
+                        };
+                    };
+                    return;
+                } catch (error) {
+                    if (attempts >= this.maxRetries) {
+                        reject(new Error(`Failed to connect to ${url} after ${this.maxRetries} attempts: ${error.message}`));
+                    };
+                };
+            };
+            retry();
+        });
+    }
+
+    createProxyRequest(url, options) {
+        return new ProxyRequest(this, url, options);
+    }
+}

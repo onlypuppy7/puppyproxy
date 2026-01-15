@@ -17,8 +17,10 @@
     "http-proxy-agent": "^7.0.2",
     "https-proxy-agent": "^7.0.6",
     "p-limit": "^7.2.0",
-    "puppyid": "^1.0.1",
-    "puppymisc": "^1.0.5",
+    "puppyid": "^1.1.0",
+    "puppylog": "^1.2.0",
+    "puppymisc": "^1.1.1",
+    "puppyscrambled": "^1.1.0",
     "socks-proxy-agent": "^8.0.5",
     "sqlite3": "^5.1.7"
   }
