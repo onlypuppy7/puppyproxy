@@ -3,13 +3,15 @@
   "version": "1.0.0",
   "description": "",
   "type": "module",
+  "types": "./src/index.d.ts",
   "main": "./src/index.js",
   "exports": {
     ".": "./src/index.js"
   },
   "keywords": [],
   "scripts": {
-    "test": "node src/tests/test.js"
+    "test": "node src/tests/test.js",
+    "build": "node src/tests/build.js"
   },
   "author": "onlypuppy7",
   "license": "MIT",

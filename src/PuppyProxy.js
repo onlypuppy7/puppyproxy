@@ -5,6 +5,8 @@ import RequestClient from './network/RequestClient.js';
 import log from 'puppylog';
 import id from 'puppyid';
 import { originals } from './constants.js';
+import os from 'os';
+import path from 'path';
 
 export default class PuppyProxy {
     /**
@@ -12,6 +14,8 @@ export default class PuppyProxy {
      */
     constructor(config) {
         this.config = config;
+        this.config.storeDir = this.config.storeDir || this.resolveDataDir();
+        console.log("Using data store directory:", this.config.storeDir);
         
         // Initialize Modules
         this.proxyDB = new ProxyDatabase(this.config);
@@ -21,6 +25,18 @@ export default class PuppyProxy {
         
         // Request Client needs access to this instance to get agents
         this.request = new RequestClient(this, this.config);
+    }
+    
+    resolveDataDir() {
+        const appName = 'puppyproxy-data';
+        switch (process.platform) {
+            case 'win32':
+                return path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), appName);
+            case 'darwin':
+                return path.join(os.homedir(), 'Library', 'Application Support', appName);
+            default: // Linux and others
+                return path.join(process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share'), appName);
+        }
     }
 
     /**

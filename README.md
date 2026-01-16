@@ -13,14 +13,13 @@ Robust and reliable free proxy scraper and request wrapper, ported to npm. Anoth
 ```js
 import PuppyProxy from 'puppyproxy';
 import log from 'puppylog'; //another one of my packages
-import { wait } from 'puppymisc';
-import { originals } from '../constants.js';
+import { wait } from 'puppymisc'; //another one of my packages!
 
 const ipUrl = 'http://ifconfig.me/ip';
 const wsUrl = 'wss://ws.postman-echo.com/raw';
 
 const config = {
-    storeDir: './store',
+    // storeDir: './store', // optional, defaults to platform specific data dir
     ipvanish: {
         // use: true,
         // creds: { username: 'abc', password: '123' },
@@ -47,7 +46,7 @@ const pp = new PuppyProxy(config);
 
 log.highlight("TESTING: runCollector");
 
-await pp.init(); //true force run the collector
+await pp.init(true); // true forces run the collector
 
 log.highlight("TESTING: RequestClient");
 
