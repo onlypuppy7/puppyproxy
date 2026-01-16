@@ -153,7 +153,7 @@ log.highlight("TESTING: ProxyRequest");
 
 //proxyRequest is a wrapper that allows you to use a more consistent proxy for multiple requests, with auto-rotation when it fails
 const proxyRequest = pp.createProxyRequest(ipUrl, {
-    autoNewAgent: true, // auto rotate the proxy when a request fails. if this is false if you really need just one proxy you can manage yourself
+    autoNewAgent: true, // auto rotate the proxy when a request fails. set this to false if you really need just one proxy you can manage yourself
 });
 
 log.bold("----- proxyRequest.fetch");

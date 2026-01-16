@@ -1,14 +1,25 @@
 {
   "name": "puppyproxy",
-  "version": "1.0.0",
-  "description": "",
+  "version": "1.0.2",
+  "description": "Node.js library for managing, scraping, and using proxies with fetch and WebSocket support",
   "type": "module",
   "types": "./src/index.d.ts",
   "main": "./src/index.js",
   "exports": {
     ".": "./src/index.js"
   },
-  "keywords": [],
+  "keywords": [
+    "proxy",
+    "socks",
+    "http",
+    "https",
+    "fetch",
+    "websocket",
+    "scraper",
+    "ipvanish",
+    "puppyproxy",
+    "onlypuppy7"
+  ],
   "scripts": {
     "test": "node src/tests/test.js",
     "build": "node src/tests/build.js"
