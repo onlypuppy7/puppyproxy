@@ -71,7 +71,7 @@ async function checkProxy(socksOrHttpProxy) {
         return false;
     }
 
-    const maxTimeAllowed = config.scraper.timeoutMax; //in seconds, lower for less proxies but higher quality
+    const maxTimeAllowed = config.scraper.timeoutMax || 15; //in seconds, lower for less proxies but higher quality
 
     let method = config.scraper.method || "http"; // 'ws' or 'http'
     const wsUrl = config.scraper.wsUrl || 'wss://shellshock.io/matchmaker/';

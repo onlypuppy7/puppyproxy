@@ -12,7 +12,7 @@ export default class PuppyProxy {
     /**
      * @param {Object} config - The configuration object
      */
-    constructor(config) {
+    constructor(config = {}) {
         this.config = config;
         this.config.storeDir = this.config.storeDir || this.resolveDataDir();
         console.log("Using data store directory:", this.config.storeDir);

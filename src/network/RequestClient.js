@@ -56,6 +56,9 @@ export class ProxyRequest {
                     this.success();
                     return response;
                 } else {
+                    if (this.options.rejectedCodes && this.options.rejectedCodes.includes(response.status)) {
+                        throw new Error(`exit`);
+                    }
                     this.failure();
                     throw new Error(`Failed to fetch ${url} status ${response.status}`);
                 }
@@ -72,6 +75,10 @@ export class ProxyRequest {
             } catch (error) {
                 this.client.config.LOG?.error && log.error(id, `ProxyRequest fetch attempt ${attempt + 1} of ${retries} failed for ${url}: ${error.message}`);
                 if (attempt === retries - 1) {
+                    throw error;
+                }
+                if (error.message === "exit") {
+                    this.client.config.LOG?.error && log.error(id, `Exiting retries for ${url} due to exit signal`);
                     throw error;
                 }
             }
