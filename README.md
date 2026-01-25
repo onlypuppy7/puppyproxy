@@ -26,14 +26,16 @@ const config = {
     },
     scraper: {
         use: true,
-        timeBetweenScrapes: 45 * 60e3,
+        timeBetweenScrapes: 45, // minutes
         maxProxiesToCheck: 5000, // the higher this is, the longer it takes, but the more proxies you get
         limitProxies: 500000,
-        timeoutPerProxy: 5,
+        timeoutPerProxy: 15, // seconds
         timeoutMax: 5,
         verbose: true, // for logging purposes
         logStatus: true, // shows a convenient summary every so often
         proxyTypes: ['socks4', 'socks5'], //['socks4', 'socks5', 'http', 'https']
+        method: 'ws', // 'ws' or 'http'
+        wsUrl: wsUrl,
 
         timeoutFetch: 10000, // ms
         timeoutWs: 7000,
@@ -47,6 +49,8 @@ const pp = new PuppyProxy(config);
 log.highlight("TESTING: runCollector");
 
 await pp.init(true); // true forces run the collector
+
+console.log(pp.request.createProxyRequestPool().length, "proxies in the pool after init");
 
 log.highlight("TESTING: RequestClient");
 

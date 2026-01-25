@@ -8,11 +8,12 @@ import log from 'puppylog';
 import id from 'puppyid';
 import { getLastSavedTimestamp } from 'puppymisc';
 import scrambled from 'puppyscrambled';
+import { createBasicAgent } from '../utils.js';
 
 export default class Scraper {
     constructor(config, proxyDB) {
         this.config = config;
-        this.proxyDB = proxyDB; // Reference to ProxyDatabase instance
+        this.proxyDB = proxyDB;
         this.hosts = [];
         this.hostUsage = {};
         
@@ -21,14 +22,7 @@ export default class Scraper {
         this.outputPath = path.join(this.storeDir, 'scraped_proxies.json');
     }
 
-    createAgent(proxyUrl) {
-        if (proxyUrl.startsWith('socks')) return new SocksProxyAgent(proxyUrl);
-        if (proxyUrl.startsWith('http:')) return new HttpProxyAgent(proxyUrl);
-        if (proxyUrl.startsWith('https:')) return new HttpsProxyAgent(proxyUrl);
-        return null;
-    }
-
-    genHostsScraper() {
+    loadScrapedProxies() {
         try {
             if (!fs.existsSync(this.outputPath)) return;
             const data = fs.readFileSync(this.outputPath, 'utf8');
@@ -46,11 +40,6 @@ export default class Scraper {
             console.error("Error loading scraper hosts:", error);
             this.hosts = [];
         }
-    }
-
-    // Alias for init
-    async loadScrapedProxies() {
-        this.genHostsScraper();
     }
 
     getHostAny(url = '') {
@@ -95,19 +84,18 @@ export default class Scraper {
             const socksProxy = this.getHost(url, type);
             if (!socksProxy) return null;
 
-            const agent = this.createAgent(socksProxy);
+            const agent = createBasicAgent(socksProxy);
             agent.USINGSCRAPED = socksProxy;
             return agent;
         }
         return null;
     }
 
-    // Worker Orchestration
     async runCollector(force = false) {
-        let lastSaved = (Date.now() - getLastSavedTimestamp(this.outputPath)) / 1000;
+        let lastSaved = (Date.now() - getLastSavedTimestamp(this.outputPath)) / 1000; // ms to seconds
         if (lastSaved && !force) {
             console.log("lastSaved", lastSaved);
-            let timeBetweenScrapes = this.config.scraper.timeBetweenScrapes * 60; // 25 mins
+            let timeBetweenScrapes = this.config.scraper.timeBetweenScrapes * 60; // mins to seconds
             if (lastSaved < timeBetweenScrapes) {
                 console.log(`Proxies saved < ${timeBetweenScrapes}s ago, skipping.`);
                 return;
@@ -127,7 +115,7 @@ export default class Scraper {
                     worker.terminate();
                     // The worker returns raw proxies, we process them into DB
                     await this.proxyDB.dealWithProxies(message, this.outputPath);
-                    this.genHostsScraper(); // Reload memory
+                    this.loadScrapedProxies(); // Reload memory
                     resolve();
                 });
 

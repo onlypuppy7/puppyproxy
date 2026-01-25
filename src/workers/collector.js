@@ -15,8 +15,6 @@ process.on('unhandledRejection', () => {});
 process.on('uncaughtException', () => {});
 
 let config = {};
-const wsUrl = 'wss://shellshock.io/matchmaker/';
-const httpUrl = 'https://st1.lumidiagames.com';
 
 /**
  * Fetches and parses proxy lists from multiple public repositories
@@ -75,12 +73,14 @@ async function checkProxy(socksOrHttpProxy) {
 
     const maxTimeAllowed = config.scraper.timeoutMax; //in seconds, lower for less proxies but higher quality
 
-    let method = "http"; // 'ws' or 'http' , ws requires LS dev to be running
-    // log.dim(socksOrHttpProxy)
+    let method = config.scraper.method || "http"; // 'ws' or 'http'
+    const wsUrl = config.scraper.wsUrl || 'wss://shellshock.io/matchmaker/';
+    const httpUrl = config.scraper.httpUrl || 'https://st1.lumidiagames.com';
+    // log.dim(socksOrHttpProxy, "checking...", method, "method", wsUrl, httpUrl);
 
-    if (socksOrHttpProxy.startsWith("http")) {
-        method = "http";
-    };
+    // if (socksOrHttpProxy.startsWith("http")) {
+    //     method = "http";
+    // };
 
     const timeoutMs = (config.scraper.timeoutPerProxy || 15) * 1e3;
 
@@ -123,22 +123,7 @@ async function checkProxy(socksOrHttpProxy) {
     } else return new Promise(async (resolve) => {
         try {
             const agent = createBasicAgent(socksOrHttpProxy);
-            const options = { agent, 
-                headers: {
-                    'accept-encoding': 'gzip, deflate, br, zstd',
-                    'accept-language': 'en-US,en;q=0.9',
-                    'cache-control': 'no-cache',
-                    'connection': 'Upgrade',
-                    'host': 'shellshock.io',
-                    'origin': 'https://shellshock.io',
-                    'pragma': 'no-cache',
-                    'sec-websocket-extensions': 'permessage-deflate; client_max_window_bits',
-                    // 'sec-websocket-key': generateWebSocketKey(),
-                    // 'sec-websocket-version': '13',
-                    // 'upgrade': 'websocket',
-                    'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/127.0.0.0 Safari/537.36'
-                }
-            };
+            const options = { agent };
     
             let func = ()=>{};
 
@@ -156,42 +141,58 @@ async function checkProxy(socksOrHttpProxy) {
             let timeStart = Date.now();
     
             ws.on('open', () => {
-                config.scraper.verbose && log.magenta(`Connected using proxy: ${socksProxy}`);
-                ws.send('{ "command": "regionList" }');
+                config.scraper.verbose && log.magenta(`Connected using proxy: ${socksOrHttpProxy}`);
+
+
+                clearTimeout(timeout);
+                let timeTaken = (Date.now() - timeStart)/1000;
+                // ips.add(ip.ip);
+                ws.close();
+                if (timeTaken > maxTimeAllowed) {
+                    config.scraper.verbose && log.orange(`Result returned for proxy: ${socksOrHttpProxy} in [${timeTaken.toFixed(2)}s]`);
+                    socksOrHttpProxy = null;
+                } else {
+                    config.scraper.verbose && log.success(`Result returned for proxy: ${socksOrHttpProxy} in [${timeTaken.toFixed(2)}s]`);
+                };
+                resolve(socksOrHttpProxy);
+
+
+                // ws.send('{ "command": "regionList" }');
             });
     
             ws.on('message', (data) => {
-                clearTimeout(timeout);
-                const msg = JSON.parse(data.toString());
-                if (msg.command == "regionList") {
-                    let timeTaken = (Date.now() - timeStart)/1000;
-                    // ips.add(ip.ip);
-                    ws.close();
-                    if (timeTaken > maxTimeAllowed) {
-                        config.scraper.verbose && log.orange(`Result returned for proxy: ${socksOrHttpProxy} in [${timeTaken.toFixed(2)}s]`);
-                        socksOrHttpProxy = null;
-                    } else {
-                        config.scraper.verbose && log.success(`Result returned for proxy: ${socksOrHttpProxy} in [${timeTaken.toFixed(2)}s]`);
-                    };
-                    resolve(socksOrHttpProxy);
-                } else {
-                    // log.dim(msg)
-                }
+                // clearTimeout(timeout);
+                // const msg = JSON.parse(data.toString());
+                // if (msg.command == "regionList") {
+                //     let timeTaken = (Date.now() - timeStart)/1000;
+                //     // ips.add(ip.ip);
+                //     ws.close();
+                //     if (timeTaken > maxTimeAllowed) {
+                //         config.scraper.verbose && log.orange(`Result returned for proxy: ${socksOrHttpProxy} in [${timeTaken.toFixed(2)}s]`);
+                //         socksOrHttpProxy = null;
+                //     } else {
+                //         config.scraper.verbose && log.success(`Result returned for proxy: ${socksOrHttpProxy} in [${timeTaken.toFixed(2)}s]`);
+                //     };
+                //     resolve(socksOrHttpProxy);
+                // } else {
+                //     // log.dim(msg)
+                // }
             });
     
             ws.on('error', (err) => {
                 clearTimeout(timeout);
-                // log.dim(`Error with proxy ${socksProxy}:`, err.message);
+                // log.dim(`Error with proxy ${socksOrHttpProxy}:`, err.message);
                 // log.error(err);
                 resolve(null);
             });
     
-            ws.on('close', () => {
+            ws.on('close', (event) => {
                 clearTimeout(timeout);
+                // console.log(`WebSocket closed with code: ${event.code}, reason: ${event.reason}`);
                 resolve(null);
             });
         } catch (error) {
-            // log.error("Error checking proxy:", error);
+            console.error("Error checking proxy:", error);
             resolve(null);
         };
     });
@@ -199,6 +200,7 @@ async function checkProxy(socksOrHttpProxy) {
 
 async function getProxies() {
     log.dim("Fetching all proxies from sources...");
+    config.scraper.verbose && console.log(config.scraper);
 
     let allProxies = await fetchAllProxies();
 

@@ -1,6 +1,6 @@
 {
   "name": "puppyproxy",
-  "version": "1.0.2",
+  "version": "1.1.6",
   "description": "Node.js library for managing, scraping, and using proxies with fetch and WebSocket support",
   "type": "module",
   "types": "./src/index.d.ts",
@@ -29,12 +29,14 @@
   "dependencies": {
     "http-proxy-agent": "^7.0.2",
     "https-proxy-agent": "^7.0.6",
+    "node-fetch": "^3.3.2",
     "p-limit": "^7.2.0",
     "puppyid": "^1.1.0",
     "puppylog": "^1.2.0",
     "puppymisc": "^1.1.1",
     "puppyscrambled": "^1.1.0",
     "socks-proxy-agent": "^8.0.5",
-    "sqlite3": "^5.1.7"
+    "sqlite3": "^5.1.7",
+    "ws": "^8.19.0"
   }
 }

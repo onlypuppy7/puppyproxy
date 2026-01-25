@@ -49,6 +49,13 @@ export default class PuppyProxy {
         // Load scraped proxies into memory
         await this.scraper.runCollector(forceCollector);
         await this.scraper.loadScrapedProxies();
+
+        if (this.config.scraper?.autoCollectProxies) {
+            log.info(id, `Auto proxy collection enabled. Running every ${this.config.scraper.autoCollectProxies} minutes.`);
+            setInterval(async () => {
+                await this.scraper.runCollector();
+            }, (this.config.scraper.autoCollectProxies) * 60e3); // minutes to ms
+        }
     }
 
     /**
@@ -95,6 +102,10 @@ export default class PuppyProxy {
 
     createProxyRequest(url, options = {}) {
         return this.request.createProxyRequest(url, options);
+    }
+
+    createProxyRequestPool(url, options = {}) {
+        return this.request.createProxyRequestPool(url, options);
     }
 
     /**

@@ -4,9 +4,14 @@ import { HttpsProxyAgent } from 'https-proxy-agent';
 
 export function createBasicAgent(proxyUrl) {
     if (!proxyUrl) return null;
+
+    let proxy = null;
     
-    if (proxyUrl.startsWith("socks")) return new SocksProxyAgent(proxyUrl);
-    if (proxyUrl.startsWith("https")) return new HttpsProxyAgent(proxyUrl);
-    if (proxyUrl.startsWith("http")) return new HttpProxyAgent(proxyUrl);
-    return null;
+    if (proxyUrl.startsWith("socks")) proxy = new SocksProxyAgent(proxyUrl);
+    else if (proxyUrl.startsWith("https")) proxy = new HttpsProxyAgent(proxyUrl);
+    else if (proxyUrl.startsWith("http")) proxy = new HttpProxyAgent(proxyUrl);
+
+    proxy.USINGSCRAPED = proxyUrl;
+
+    return proxy;
 }

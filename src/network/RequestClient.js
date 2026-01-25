@@ -1,6 +1,8 @@
 import log from 'puppylog';
 import id from 'puppyid';
 import { originals } from '../constants.js';
+import scrambled from 'puppyscrambled';
+import { createBasicAgent } from '../utils.js';
 
 export class ProxyRequest {
     constructor(requestClient, url, options = {}) {
@@ -280,5 +282,29 @@ export default class RequestClient {
 
     createProxyRequest(url, options) {
         return new ProxyRequest(this, url, options);
+    }
+
+    //return an array of ProxyRequest objects, one for each proxy
+    createProxyRequestPool(url, options = {}) {
+        const oldLOG = this.config.LOG;
+        this.config.LOG = {}; //suppress logs for this operation
+        let currentWithoutNew = 0;
+        const withoutNewLimit = 1000;
+        const proxyRequests = [];
+        const uniqueProxies = [];
+
+        while (currentWithoutNew < withoutNewLimit) {
+            const pr = this.createProxyRequest(url, { ...options });
+            const proxy = pr.options.AGENT?.USINGSCRAPED;
+
+            if (proxy && !uniqueProxies.includes(proxy)) {
+                proxyRequests.push(pr);
+                uniqueProxies.push(proxy);
+                currentWithoutNew = 0;
+            } else currentWithoutNew++;
+        }
+
+        this.config.LOG = oldLOG;
+        return proxyRequests;
     }
 }
