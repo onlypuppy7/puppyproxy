@@ -61,9 +61,9 @@ export default class PuppyProxy {
     /**
      * Get an HTTP/SOCKS agent for the given URL.
      * @param url Target URL
-     * @param preferredAgent 'ipvanish' | 'scraper' | 'none'
+     * @param preferredAgent 'ipvanish' | 'scraper' | 'none' or an ordered fallback array
      */
-    getAgent(url: string, preferredAgent?: string): Agent | null;
+    getAgent(url: string, preferredAgent?: PreferredAgent | PreferredAgent[]): Agent | null;
 
     /**
      * Create a ProxyRequest instance
@@ -86,12 +86,14 @@ export default class PuppyProxy {
     ): void;
 }
 
+export type PreferredAgent = 'ipvanish' | 'scraper' | 'none';
+
 /**
  * Options for ProxyRequest
  */
 export interface ProxyRequestOptions {
     AGENT?: Agent;
-    preferredAgent?: 'ipvanish' | 'scraper' | 'none';
+    preferredAgent?: PreferredAgent | PreferredAgent[];
     autoNewAgent?: boolean;
     maxRetries?: number;
 }

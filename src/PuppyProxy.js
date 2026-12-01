@@ -14,13 +14,14 @@ export default class PuppyProxy {
      */
     constructor(config = {}) {
         this.config = config;
-        this.config.storeDir = this.config.storeDir || this.resolveDataDir();
+        this.defaultDataDir = this.resolveDataDir();
+        this.config.storeDir = this.config.storeDir || this.defaultDataDir;
         console.log("Using data store directory:", this.config.storeDir);
         
         // Initialize Modules
         this.proxyDB = new ProxyDatabase(this.config);
         
-        this.ipvanish = new IPVanish(this.config);
+        this.ipvanish = new IPVanish(this.config, this.defaultDataDir);
         this.scraper = new Scraper(this.config, this.proxyDB);
         
         // Request Client needs access to this instance to get agents
@@ -61,43 +62,60 @@ export default class PuppyProxy {
     /**
      * Centralized method to get an agent based on preference
      * @param {string} url 
-     * @param {string} preferredAgent - 'ipvanish', 'scraper', or 'none'
+     * @param {string|string[]} preferredAgent - 'ipvanish', 'scraper', 'none', or an ordered fallback array
      */
     getAgent(url, preferredAgent = null) {
-        const agents = {
-            ipvanish: this.ipvanish.getAgent(url),
-            scraper: this.scraper.getAgent(url),
-            none: null
-        };
+        const candidates = Array.isArray(preferredAgent)
+            ? preferredAgent
+            : preferredAgent
+                ? [preferredAgent]
+                : ['ipvanish', 'scraper'];
 
-        // Determine which agent to use based on config and preference
-        let use = null;
-        
-        if (preferredAgent && agents[preferredAgent]) {
-            use = preferredAgent;
-        } else if (preferredAgent !== "none") {
-            if (this.config.ipvanish?.use) use = "ipvanish";
-            else if (this.config.scraper?.use) use = "scraper";
+        let lastError = null;
+
+        for (const candidate of candidates) {
+            if (candidate === 'none') {
+                if (this.config.LOG?.connectNoProxy) {
+                    log.muted(id, `Attempting to connect to ${url} with no proxy`);
+                }
+                return null;
+            }
+
+            const provider = candidate === 'ipvanish' ? this.ipvanish : candidate === 'scraper' ? this.scraper : null;
+            if (!provider) continue;
+
+            try {
+                const agent = provider.getAgent(url);
+                if (agent) {
+                    if (this.config.LOG?.connect) {
+                        log.magenta(id, `Attempting to connect to ${url} via ${candidate}: ${agent.USINGSCRAPED || 'internal'}`);
+                    }
+                    return agent;
+                }
+            } catch (error) {
+                lastError = error;
+                if (this.config.LOG?.error) {
+                    log.warning(id, `Agent '${candidate}' failed for ${url}: ${error.message}`);
+                }
+            }
         }
 
-        const agent = use ? agents[use] : null;
+        const proxyWanted = Array.isArray(preferredAgent)
+            ? preferredAgent.some((p) => p !== 'none')
+            : Boolean(preferredAgent && preferredAgent !== 'none');
 
-        // Logging
-        if (agent) {
-            if (this.config.LOG?.connect) {
-                log.magenta(id, `Attempting to connect to ${url} via ${use}: ${agent.USINGSCRAPED || 'internal'}`);
-            }
-        } else if (preferredAgent !== "none" && (this.config.ipvanish?.use || this.config.scraper?.use)) {
-            const errorMsg = `Error!! Wanted proxy but none returned for connect to ${url} (Pref: ${preferredAgent})`;
+        if (proxyWanted || this.config.ipvanish?.use || this.config.scraper?.use) {
+            const errorMsg = lastError
+                ? lastError.message
+                : `Error!! Wanted proxy but none returned for connect to ${url} (Pref: ${JSON.stringify(preferredAgent)})`;
             log.error(id, errorMsg);
-            throw new Error(errorMsg);
-        } else {
-            if (this.config.LOG?.connectNoProxy) {
-                log.muted(id, `Attempting to connect to ${url} with no proxy`);
-            }
+            throw lastError || new Error(errorMsg);
         }
 
-        return agent;
+        if (this.config.LOG?.connectNoProxy) {
+            log.muted(id, `Attempting to connect to ${url} with no proxy`);
+        }
+        return null;
     }
 
     createProxyRequest(url, options = {}) {
