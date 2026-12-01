@@ -8,7 +8,7 @@ import log from 'puppylog';
 import id from 'puppyid';
 import { getLastSavedTimestamp } from 'puppymisc';
 import scrambled from 'puppyscrambled';
-import { createBasicAgent } from '../utils.js';
+import { createBasicAgent, selectHostWithCooldown } from '../utils.js';
 
 export default class Scraper {
     constructor(config, proxyDB) {
@@ -16,6 +16,8 @@ export default class Scraper {
         this.proxyDB = proxyDB;
         this.hosts = [];
         this.hostUsage = {};
+        this.cooldowns = new Map();
+        this.cooldownMs = config.scraper?.cooldownMs || 7 * 60 * 1000;
         
         // Paths
         this.storeDir = this.config.storeDir || './store';
@@ -42,6 +44,13 @@ export default class Scraper {
         }
     }
 
+    reportFailure(agentOrHost) {
+        const host = typeof agentOrHost === 'string' ? agentOrHost : (agentOrHost?._puppyHost || agentOrHost?.USINGSCRAPED);
+        if (host) {
+            this.cooldowns.set(host, Date.now() + this.cooldownMs);
+        }
+    }
+
     getHostAny(url = '') {
         if (!this.hosts || this.hosts.length === 0) {
             log.error(id, "No hosts available from scraper! IP would be exposed!");
@@ -49,13 +58,7 @@ export default class Scraper {
             throw new Error("No hosts available from scraper");
         }
 
-        if (!this.hostUsage[url]) {
-            this.hostUsage[url] = scrambled.shuffleArray(JSON.parse(JSON.stringify(this.hosts)));
-        }
-
-        const takenHost = this.hostUsage[url].shift();
-        this.hostUsage[url].push(takenHost);
-        return takenHost;
+        return selectHostWithCooldown(this.hostUsage, this.hosts, this.cooldowns, url);
     }
 
     getHost(url = '', type = "socks") {
@@ -85,7 +88,10 @@ export default class Scraper {
             if (!socksProxy) return null;
 
             const agent = createBasicAgent(socksProxy);
+            if (!agent) return null;
             agent.USINGSCRAPED = socksProxy;
+            agent._puppyProvider = 'scraper';
+            agent._puppyHost = socksProxy;
             return agent;
         }
         return null;

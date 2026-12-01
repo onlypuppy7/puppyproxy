@@ -1,5 +1,6 @@
 import IPVanish from './providers/IPVanish.js';
 import Scraper from './providers/Scraper.js';
+import List from './providers/List.js';
 import ProxyDatabase from './database/ProxyDatabase.js';
 import RequestClient from './network/RequestClient.js';
 import log from 'puppylog';
@@ -23,6 +24,7 @@ export default class PuppyProxy {
         
         this.ipvanish = new IPVanish(this.config, this.defaultDataDir);
         this.scraper = new Scraper(this.config, this.proxyDB);
+        this.list = new List(this.config);
         
         // Request Client needs access to this instance to get agents
         this.request = new RequestClient(this, this.config);
@@ -62,14 +64,20 @@ export default class PuppyProxy {
     /**
      * Centralized method to get an agent based on preference
      * @param {string} url 
-     * @param {string|string[]} preferredAgent - 'ipvanish', 'scraper', 'none', or an ordered fallback array
+     * @param {string|string[]} preferredAgent - 'list', 'ipvanish', 'scraper', 'none', or an ordered fallback array
      */
     getAgent(url, preferredAgent = null) {
         const candidates = Array.isArray(preferredAgent)
             ? preferredAgent
             : preferredAgent
                 ? [preferredAgent]
-                : ['ipvanish', 'scraper'];
+                : ['list', 'ipvanish', 'scraper'];
+
+        const providers = {
+            list: this.list,
+            ipvanish: this.ipvanish,
+            scraper: this.scraper
+        };
 
         let lastError = null;
 
@@ -81,7 +89,7 @@ export default class PuppyProxy {
                 return null;
             }
 
-            const provider = candidate === 'ipvanish' ? this.ipvanish : candidate === 'scraper' ? this.scraper : null;
+            const provider = providers[candidate] || null;
             if (!provider) continue;
 
             try {
@@ -104,7 +112,7 @@ export default class PuppyProxy {
             ? preferredAgent.some((p) => p !== 'none')
             : Boolean(preferredAgent && preferredAgent !== 'none');
 
-        if (proxyWanted || this.config.ipvanish?.use || this.config.scraper?.use) {
+        if (proxyWanted || this.config.list?.use || this.config.ipvanish?.use || this.config.scraper?.use) {
             const errorMsg = lastError
                 ? lastError.message
                 : `Error!! Wanted proxy but none returned for connect to ${url} (Pref: ${JSON.stringify(preferredAgent)})`;
@@ -116,6 +124,16 @@ export default class PuppyProxy {
             log.muted(id, `Attempting to connect to ${url} with no proxy`);
         }
         return null;
+    }
+
+    reportFailure(agent) {
+        if (!agent?._puppyProvider) return;
+        const providers = {
+            list: this.list,
+            ipvanish: this.ipvanish,
+            scraper: this.scraper
+        };
+        providers[agent._puppyProvider]?.reportFailure?.(agent);
     }
 
     createProxyRequest(url, options = {}) {

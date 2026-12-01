@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { SocksProxyAgent } from 'socks-proxy-agent';
 import { IPVANISH_HOSTS } from '../constants.js'; // Moved big list to constants
-import scrambled from 'puppyscrambled'; // For Math.shuffleArray
+import { selectHostWithCooldown } from '../utils.js';
 
 export default class IPVanish {
     constructor(config, defaultDataDir = null) {
@@ -10,6 +10,8 @@ export default class IPVanish {
         this.defaultDataDir = defaultDataDir;
         this.hosts = [...IPVANISH_HOSTS];
         this.hostUsage = {};
+        this.cooldowns = new Map();
+        this.cooldownMs = config.ipvanish?.cooldownMs || 7 * 60 * 1000;
         this.globalCreds = this.loadGlobalCreds();
     }
 
@@ -37,13 +39,15 @@ export default class IPVanish {
         return null;
     }
 
-    getHost(url) {
-        if (!this.hostUsage[url]) {
-            this.hostUsage[url] = scrambled.shuffleArray(JSON.parse(JSON.stringify(this.hosts)));
+    reportFailure(agentOrHost) {
+        const host = typeof agentOrHost === 'string' ? agentOrHost : agentOrHost?._puppyHost;
+        if (host) {
+            this.cooldowns.set(host, Date.now() + this.cooldownMs);
         }
-        const takenHost = this.hostUsage[url].shift();
-        this.hostUsage[url].push(takenHost);
-        return takenHost;
+    }
+
+    getHost(url = '') {
+        return selectHostWithCooldown(this.hostUsage, this.hosts, this.cooldowns, url);
     }
 
     getAgent(url) {
@@ -61,10 +65,13 @@ export default class IPVanish {
         }
 
         const creds = `${credsObj.username}:${credsObj.password}`;
-        const socksProxy = `socks5://${creds}@${this.getHost(url)}:1080`;
+        const host = this.getHost(url);
+        const socksProxy = `socks5://${creds}@${host}:1080`;
         
         const agent = new SocksProxyAgent(socksProxy);
         agent.USINGSCRAPED = socksProxy;
+        agent._puppyProvider = 'ipvanish';
+        agent._puppyHost = host;
         return agent;
     }
 }

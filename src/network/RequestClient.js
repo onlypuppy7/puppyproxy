@@ -14,7 +14,10 @@ export class ProxyRequest {
     }
 
     success() { this.successes++; }
-    failure() { if (this.options.autoNewAgent) this.newAgent(); }
+    failure() {
+        if (this.options.AGENT) this.client.proxyManager.reportFailure(this.options.AGENT);
+        if (this.options.autoNewAgent) this.newAgent();
+    }
 
     newAgent(url = this.url) {
         const agent = this.client.proxyManager.getAgent(url, this.options.preferredAgent);
@@ -104,25 +107,57 @@ export default class RequestClient {
     }
     
     fetchBasic (url, options = {}) {
-        let agent = options.AGENT || this.proxyManager.getAgent(url, options.preferredAgent);
-        delete options.preferredAgent;
+        const fetchOpts = { ...options };
+        const agent = fetchOpts.AGENT || this.proxyManager.getAgent(url, fetchOpts.preferredAgent);
+        delete fetchOpts.AGENT;
+        delete fetchOpts.preferredAgent;
+
+        const timeoutMs = fetchOpts.timeout ?? this.timeoutFetch;
+        delete fetchOpts.timeout;
+
+        if (timeoutMs > 0) {
+            const timeoutSignal = AbortSignal.timeout(timeoutMs);
+            fetchOpts.signal = fetchOpts.signal
+                ? (typeof AbortSignal.any === 'function' ? AbortSignal.any([fetchOpts.signal, timeoutSignal]) : fetchOpts.signal)
+                : timeoutSignal;
+        }
 
         if (agent) {
-            Object.assign(options, { agent });
-        };
+            fetchOpts.agent = agent;
+        }
 
-        return originals.fetch(url, options);
+        return originals.fetch(url, fetchOpts);
     }
 
     async fetch(url, options = {}) {
         let attempts = 0;
+        let providerIndex = 0;
+        let providerFailures = 0;
+        const failuresBeforeFallback = options.failuresBeforeFallback || this.config.failuresBeforeFallback || 3;
+
+        const advanceProvider = () => {
+            providerFailures++;
+            if (Array.isArray(options.preferredAgent) && providerFailures >= failuresBeforeFallback && providerIndex < options.preferredAgent.length - 1) {
+                providerIndex++;
+                providerFailures = 0;
+                if (this.config.LOG?.error) {
+                    log.warning(id, `Falling back to next proxy provider '${options.preferredAgent[providerIndex]}' for ${url}`);
+                }
+            }
+        };
+
         const retry = async () => {
             attempts++;
+            let agent = null;
             try {
-                let agent = options.AGENT || this.proxyManager.getAgent(url, options.preferredAgent);
+                const currentPref = Array.isArray(options.preferredAgent)
+                    ? options.preferredAgent.slice(providerIndex)
+                    : options.preferredAgent;
+                agent = options.AGENT || this.proxyManager.getAgent(url, currentPref);
                 const fetchOpts = { ...options, agent: agent || undefined };
                 delete fetchOpts.AGENT;
                 delete fetchOpts.preferredAgent;
+                delete fetchOpts.failuresBeforeFallback;
 
                 const controller = new AbortController();
                 const timeout = setTimeout(() => controller.abort(), this.timeoutFetch);
@@ -136,10 +171,13 @@ export default class RequestClient {
                     return response;
                 } else {
                     if(this.config.LOG?.error) log.warning(id, `Fetch attempt ${attempts} failed ${url} status ${response.status}`);
+                    advanceProvider();
                     if (attempts < this.maxRetries) return retry();
                     throw new Error(`Failed after ${this.maxRetries} attempts`);
                 }
             } catch (error) {
+                if (agent) this.proxyManager.reportFailure(agent);
+                advanceProvider();
                 if(this.config.LOG?.error) log.error(id, `Fetch error ${attempts}: ${error.message}`);
                 if (attempts < this.maxRetries) return retry();
                 throw error;
@@ -176,19 +214,40 @@ export default class RequestClient {
     ws(url, options = {}, onopen, onmessage, onclose, onerror) {
         return new Promise((resolve, reject) => {
             let attempts = 0;
+            let providerIndex = 0;
+            let providerFailures = 0;
+            const failuresBeforeFallback = options.failuresBeforeFallback || this.config.failuresBeforeFallback || 3;
+
+            const advanceProvider = (failedAgent) => {
+                if (failedAgent) this.proxyManager.reportFailure(failedAgent);
+                providerFailures++;
+                if (Array.isArray(options.preferredAgent) && providerFailures >= failuresBeforeFallback && providerIndex < options.preferredAgent.length - 1) {
+                    providerIndex++;
+                    providerFailures = 0;
+                    if (this.config.LOG?.error) {
+                        log.warning(id, `Falling back to next proxy provider '${options.preferredAgent[providerIndex]}' for ${url}`);
+                    }
+                }
+            };
+
             const retry = async () => {
                 attempts++;
+                let agent = null;
 
                 try {
-                    let agent = options.AGENT || this.proxyManager.getAgent(url, options.preferredAgent);
+                    const currentPref = Array.isArray(options.preferredAgent)
+                        ? options.preferredAgent.slice(providerIndex)
+                        : options.preferredAgent;
+                    agent = options.AGENT || this.proxyManager.getAgent(url, currentPref);
 
                     let attempt = attempts;
+                    const wsOpts = { ...options };
+                    delete wsOpts.AGENT;
+                    delete wsOpts.preferredAgent;
+                    delete wsOpts.failuresBeforeFallback;
+                    if (agent) wsOpts.agent = agent;
 
-                    if (agent) {
-                        Object.assign(options, { agent });
-                    };
-
-                    const ws = new originals.WebSocket(url, options);
+                    const ws = new originals.WebSocket(url, wsOpts);
                     
                     ws.destroyCompletely = () => {
                         if (!ws || ws.readyState === undefined) {
@@ -213,11 +272,12 @@ export default class RequestClient {
                     let errored = false;
                     let message = false;
 
-                    setTimeout(() => {
+                    const timeoutId = setTimeout(() => {
                         if (!opened) ws.close();
                     }, this.timeoutWs);
 
                     ws.onopen = (event) => {
+                        clearTimeout(timeoutId);
                         opened = true;
                         try {
                             onopen && onopen(ws, event);
@@ -229,6 +289,7 @@ export default class RequestClient {
                     };
 
                     ws.onerror = (error) => {
+                        clearTimeout(timeoutId);
                         opened = true; errored = true;
 
                         ws.destroyCompletely();
@@ -239,6 +300,8 @@ export default class RequestClient {
                             this.config.LOG.error && log.error(id, "error in onerror", error);
                         };
 
+                        advanceProvider(agent);
+
                         if (attempts >= this.maxRetries) {
                             this.config.LOG.error && log.error(id, `Failed to connect to ${url} after ${this.maxRetries} attempts`);
                         } else {
@@ -248,6 +311,7 @@ export default class RequestClient {
                     };
 
                     ws.onclose = (event) => {
+                        clearTimeout(timeoutId);
                         try {
                             // console.log(id, "ws closed", url, event.code, event.reason, event.wasClean, "o/e/m", opened, errored, message, (!(opened || message)), (options.requireMessage && !message));
                             onclose && onclose(ws, event);
@@ -255,11 +319,12 @@ export default class RequestClient {
                                 if (!(opened || message)) {
                                     ws.destroyCompletely();
                                     this.config.LOG.error && log.warning(id, `WebSocket closed before opening, erroring: ${url}`);
+                                    advanceProvider(agent);
                                     retry();
-                                };
-                                if (options.requireMessage && !message) { //options.requireMessage && 
+                                } else if (options.requireMessage && !message) { //options.requireMessage && 
                                     ws.destroyCompletely();
                                     this.config.LOG.error && log.warning(id, `WebSocket closed before doing anything: ${url}`);
+                                    advanceProvider(agent);
                                     retry();
                                 };
                             };
@@ -278,6 +343,7 @@ export default class RequestClient {
                     };
                     return;
                 } catch (error) {
+                    advanceProvider(agent);
                     if (attempts >= this.maxRetries) {
                         reject(new Error(`Failed to connect to ${url} after ${this.maxRetries} attempts: ${error.message}`));
                     };

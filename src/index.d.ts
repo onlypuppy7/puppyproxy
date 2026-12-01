@@ -9,6 +9,7 @@ import { WebSocket as WS } from 'ws';
  */
 export interface PuppyProxyConfig {
     storeDir?: string;
+    failuresBeforeFallback?: number;
     ipvanish?: {
         use?: boolean;
         creds?: {
@@ -16,6 +17,16 @@ export interface PuppyProxyConfig {
             password: string;
         };
         reducedmode?: boolean;
+        cooldownMs?: number;
+    };
+    list?: {
+        use?: boolean;
+        input?: string | string[];
+        proxies?: string | string[];
+        file?: string;
+        defaultProtocol?: 'http' | 'https' | 'socks4' | 'socks5';
+        reducedmode?: boolean;
+        cooldownMs?: number;
     };
     scraper?: {
         use?: boolean;
@@ -30,6 +41,7 @@ export interface PuppyProxyConfig {
         timeoutFetch?: number;
         timeoutWs?: number;
         maxRetries?: number;
+        cooldownMs?: number;
     };
     LOG?: {
         connect?: boolean;
@@ -50,6 +62,7 @@ export default class PuppyProxy {
     proxyDB: ProxyDatabase;
     ipvanish: IPVanish;
     scraper: Scraper;
+    list: List;
     request: RequestClient;
 
     /**
@@ -61,9 +74,14 @@ export default class PuppyProxy {
     /**
      * Get an HTTP/SOCKS agent for the given URL.
      * @param url Target URL
-     * @param preferredAgent 'ipvanish' | 'scraper' | 'none' or an ordered fallback array
+     * @param preferredAgent 'list' | 'ipvanish' | 'scraper' | 'none' or an ordered fallback array
      */
     getAgent(url: string, preferredAgent?: PreferredAgent | PreferredAgent[]): Agent | null;
+
+    /**
+     * Report a failed proxy agent to trigger host cooldown.
+     */
+    reportFailure(agent: Agent | null): void;
 
     /**
      * Create a ProxyRequest instance
@@ -86,7 +104,7 @@ export default class PuppyProxy {
     ): void;
 }
 
-export type PreferredAgent = 'ipvanish' | 'scraper' | 'none';
+export type PreferredAgent = 'list' | 'ipvanish' | 'scraper' | 'none';
 
 /**
  * Options for ProxyRequest
@@ -185,4 +203,15 @@ export class IPVanish {
     constructor(config: PuppyProxyConfig);
 
     getAgent(url: string): Agent | null;
+}
+
+/**
+ * List proxy provider
+ */
+export class List {
+    constructor(config: PuppyProxyConfig);
+
+    hosts: string[];
+    loadProxies(overrideInput?: string | string[]): void;
+    getAgent(url?: string): Agent | null;
 }
